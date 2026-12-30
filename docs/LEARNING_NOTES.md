@@ -4,6 +4,11 @@
 
 ## 현재까지 확인한 내용
 
+### Three.js 리소스를 분리하며 검증한 동작
+
+- 가상 LiDAR 31개 프레임을 역순으로 적용했을 때 같은 position Attribute를 유지했다. 21개 점에서 15개로 줄어들면 `drawRange.count`가 15로 바뀌고 빈 프레임에서는 0이 된다. 배열의 용량과 이번에 표시할 점 개수는 다르다.
+- 보행자와 차량은 단위 BoxGeometry 하나를 공유하고 Material 두 개를 따로 쓴다. 점군·경로·충돌 선분까지 합쳐 Geometry 4개와 Material 5개에서 각각 dispose 이벤트를 한 번씩 확인했다. 이 검사는 GPU 메모리 사용량을 측정하지 않는다.
+
 ### 프로젝트 소개의 화면 밀도를 정리하며 확인한 것
 
 - 미리보기 이미지를 반폭에서 최대 960px 전폭으로 옮길 때 Next Image sizes도 실제 표시 폭에 맞춰 수정했다. 장식과 숫자 요약을 제거한 뒤에도 기존 Frame 예시·영상·Viewer 이동은 production Chrome에서 정상 동작했다.

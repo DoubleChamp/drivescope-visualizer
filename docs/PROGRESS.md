@@ -1,14 +1,21 @@
 # DriveScope 진행 상황
 
-마지막 갱신: 2026-10-07
+마지막 갱신: 2026-12-30
 
 ## 현재 위치
 
 - 현재 Phase: Phase 7 — 실제 데이터와 결과물 진행 중
-- 현재 작업: 사용자 요청으로 프로젝트 소개의 GitHub 링크 6개를 복원하고 흰 배경·큰 제목·여백·넓은 실제 화면으로 UI를 간결하게 정리했다. production build·브라우저 회귀·localhost:3000 반영을 확인했다. Worker 선택 설정은 뒤로 미룬다.
+- 현재 작업: `useThreeViewer`의 React 연결과 Three.js 리소스 관리를 분리하고 가상 급제동 데모에서 검증했다. 다음 기능으로 넘어가기 전에 런타임 재생성과 센서별 갱신의 차이를 확인한다. Worker 선택 설정은 뒤로 미룬다.
 - 다음 한 단계: 사용자에게 실제 50ms 시계가 각 센서 최신 과거 timestamp를 선택하며 점군 누적/보간과 다르다는 점을 설명하고 이해를 확인한다. 앞선 Worker/cursor 이해 확인도 남아 있으며 구현 승인을 이해 완료로 기록하지 않는다. main에 commit하고 push는 사용자가 직접 수행한다. 공개 sweep 업로드/URL 교체는 별도 단계다.
 - 아직 구현하지 않은 것: 센서·ego pose·사진의 보간, 공개 sweep 데이터 업로드/URL 전환, 실제 scene 선택 목록과 다중 카메라.
 - 배포 후 개선: 로더 계측·Worker·탐색과 sweeps의 시간 해상도/밀도/전송/캐시/객체 잔상 비교를 마쳤다. 원본·한계·재현은 PERFORMANCE에 기록한다. 현재 데이터에서 sweep 개별 재생의 이점과 누적의 비용을 확인했으며 인터넷/모바일 성능을 localhost 결과로 보장하지 않는다.
+
+## Viewer의 React와 Three.js 책임 분리 (2026-12-30)
+
+- `use-three-viewer.ts`는 런타임 ref 하나와 센서별 effect를 관리한다. `_three` 아래에서 장면 조립과 렌더 루프, 센서 도형, 바운딩 박스, 카메라를 나눴다. 표시 버퍼의 용량과 실제 그릴 개수, 좌표계, 해제 순서를 주석으로 설명했다.
+- `node node_modules/typescript/bin/tsc --noEmit`, `node node_modules/next/dist/bin/next build`, `node scripts/verify-camera-follow.mjs`, `node scripts/verify-frame-selection.mjs` 통과. 프레임 선택 3,910개를 비교했다.
+- 일회성 Three.js 검사에서 가상 LiDAR 31개 프레임 역순 갱신, 경로·충돌 구간, 차량 위치·크기, 보행자 선택과 숨김, 추종·정지·고정 시점 전환, Geometry·Material 9개의 개별 dispose 1회를 확인했다.
+- 프로덕션 서버와 기존 `scripts/lib/chrome-page.mjs`를 사용한 일회성 Edge 검사에서 가상 재생·정지·시간 이동·모드 왕복을 확인했다. 12초 시점 WebGL의 점 21개, 경로 정점 3개, 충돌 선분 정점 2개를 확인했고 0초로 돌아오면 점은 15개였다. 런타임 예외 0건. 실제 센서 로그 전체 재생 및 성능 비교는 이번 검사 범위에 포함하지 않았다.
 
 ## GitHub 링크 복원과 프로젝트 소개 UI 정리 (2026-10-07)
 

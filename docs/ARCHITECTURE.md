@@ -1,6 +1,6 @@
 # DriveScope 아키텍처
 
-현재 구현 기준: 2026-10-07. 설치·데모 재현은 [README](../README.md), 디스크 계약은 [DATA_FORMAT.md](./DATA_FORMAT.md), 측정 결과는 [PERFORMANCE.md](./PERFORMANCE.md)를 따른다. 구현 순서와 과거 검증은 [ROADMAP.md](./ROADMAP.md)와 [PROGRESS.md](./PROGRESS.md)에 보관한다.
+현재 구현 기준: 2026-12-30. 설치·데모 재현은 [README](../README.md), 디스크 계약은 [DATA_FORMAT.md](./DATA_FORMAT.md), 측정 결과는 [PERFORMANCE.md](./PERFORMANCE.md)를 따른다. 구현 순서와 과거 검증은 [ROADMAP.md](./ROADMAP.md)와 [PROGRESS.md](./PROGRESS.md)에 보관한다.
 
 ## 현재 범위
 
@@ -89,7 +89,11 @@ manifest를 읽으면 Frame 목록과 ego pose를 확보한다. 모든 LiDAR 바
 | [use-lidar-frame-cache.ts](../app/viewer/_hooks/use-lidar-frame-cache.ts), [frame-cache.ts](../app/viewer/_data/frame-cache.ts) | 진행 중 Promise 공유, 현재 Frame 로딩, 양옆 prefetch, LRU |
 | [use-buffered-camera-frame.ts](../app/viewer/_hooks/use-buffered-camera-frame.ts), [camera-panel.tsx](../app/viewer/_components/camera-panel.tsx) | 이미지 준비·활성 슬롯 결정, img 표시와 지연·오류 안내 |
 | [use-object-selection.ts](../app/viewer/_hooks/use-object-selection.ts) | 선택 ID state와 현재 인식 Frame의 선택 객체 파생 |
-| [use-three-viewer.ts](../app/viewer/_hooks/use-three-viewer.ts) | Scene·Camera·Renderer·Buffer·Mesh·Raycaster 생성, 갱신, 렌더 루프, 정리 |
+| [use-three-viewer.ts](../app/viewer/_hooks/use-three-viewer.ts) | React effect로 런타임을 생성·정리하고 변경된 센서 입력과 선택 상태를 전달 |
+| [viewer-runtime.ts](../app/viewer/_three/viewer-runtime.ts) | 장면 조립, 크기·클릭 이벤트, 렌더 루프와 FPS 측정, 전체 정리 순서 |
+| [sensor-geometry.ts](../app/viewer/_three/sensor-geometry.ts) | LiDAR 점군·예상 경로·충돌 선분의 위치 버퍼 생성, 갱신, 해제 |
+| [bounding-boxes.ts](../app/viewer/_three/bounding-boxes.ts) | 보행자·차량 박스 변환, 클릭 판정과 선택 색상, 공유 Geometry 해제 |
+| [viewer-camera.ts](../app/viewer/_three/viewer-camera.ts) | 고정·추종 시점 전환, 목표 설정과 렌더 간격에 따른 카메라 이동 |
 | [damp-follow-camera.ts](../app/viewer/_utils/damp-follow-camera.ts) | 실제 재생 중 경과 시간에 따른 3D Camera 위치·주시점 추종 |
 | [find-axis-aligned-trajectory-collision-segments.ts](../app/viewer/_analysis/find-axis-aligned-trajectory-collision-segments.ts) | 가상 경로와 축 정렬 footprint의 순수 충돌 구간 계산 |
 | [viewer-header.tsx](../app/viewer/_components/viewer-header.tsx), [viewer-scene-panel.tsx](../app/viewer/_components/viewer-scene-panel.tsx), [_components](../app/viewer/_components) | 제목·요약·Canvas 마크업·정보·재생 입력 표시 |
@@ -98,7 +102,7 @@ manifest를 읽으면 Frame 목록과 ego pose를 확보한다. 모든 LiDAR 바
 
 React가 Canvas·img DOM과 사용자 입력을 소유하고, Three.js가 Canvas의 WebGL 렌더링을 소유한다. 전방 센서 사진의 `<img>`와 3D 시점을 정하는 `PerspectiveCamera`는 별개다. 현재 전방 사진을 Three.js Texture로 만들지 않는다.
 
-`ViewerCanvas`는 선택 모드만 보관하고 `ViewerSession`이 기존 시계·센서·패널을 조합한다. 타이머·파일 로더·GPU 리소스 생성·패널 마크업을 직접 구현하지 않고 각 책임을 연결한다. Three.js Hook은 생성과 정리의 소유권을 한곳에서 추적하며, 순수 분석 계산은 `_analysis`에 둔다.
+`ViewerCanvas`는 선택 모드만 보관하고 `ViewerSession`이 기존 시계·센서·패널을 조합한다. 타이머·파일 로더·GPU 리소스 생성·패널 마크업을 직접 구현하지 않고 각 책임을 연결한다. `useThreeViewer`는 런타임 하나를 ref에 보관한다. Three.js 객체의 생성과 해제는 `_three`에 두고, 순수 분석 계산은 `_analysis`에 둔다.
 
 ```tsx
 const [mode, setMode] = useState<ViewerMode>("actual");
@@ -206,15 +210,13 @@ flowchart LR
     GPU --> Draw["drawRange만큼 Points 그리기"]
 ```
 
-`ViewerCanvas`는 실제 manifest의 최대 `pointCount × 3`을 `lidarPositionCapacity`로 전달한다. 초기화 effect는 이 값과 가상 원본의 최대 배열 길이 중 큰 용량으로 position 배열·Attribute·Geometry·Material을 만든다. 가상 모드의 최대 21포인트는 실제 모드의 용량 제한이 아니다.
+`ViewerCanvas`는 실제 manifest의 최대 `pointCount × 3`을 `lidarPositionCapacity`로 전달한다. `createSensorGeometry`는 이 값과 가상 원본의 최대 배열 길이 중 큰 용량으로 position 배열·Attribute·Geometry·Material을 만든다. 가상 모드의 최대 21포인트는 실제 모드의 용량 제한이 아니다.
 
-Frame 변경 effect의 핵심은 다음과 같다.
+LiDAR 프레임이 바뀌면 `updateLidar`가 기존 배열에 좌표를 복사하고 이번에 그릴 점 개수를 지정한다.
 
 ```ts
-(attribute.array as Float32Array).set(lidarFrame.positions);
-attribute.needsUpdate = true;
-geometry.setDrawRange(0, lidarFrame.positions.length / 3);
-geometry.computeBoundingSphere();
+lidar.positions.set(frame.positions);
+lidar.draw(frame.positions.length / 3);
 ```
 
 `set()`은 캐시 좌표를 런타임 배열 앞부분에 복사한다. `needsUpdate`는 다음 render에서 GPU 전송이 필요함을 알리고, `drawRange`는 남은 용량을 그리지 않게 한다. 같은 런타임 안에서는 Frame마다 Geometry와 position 배열을 새로 만들지 않는다. Hook이 로딩 중 이전 Frame 참조를 유지하면 Buffer와 drawRange도 그대로 유지한다. 표시 Frame이 없거나 현재 요청이 실패하면 drawRange를 0으로 둔다.
@@ -295,17 +297,19 @@ React state는 선택 객체의 ID를 저장하고 최신 Detection Frame에서 
 | manifest 요청 | useDriveScopeDataSource | effect 교체·해제 시 abort |
 | CPU Frame 캐시·진행 중 Promise Map | useLidarFrameCache | 소스별 새 저장소; 이전 캐시 clear, Promise는 settle 후 제거 |
 | 이미지 준비·지연 timeout | 이미지 Hook·CameraPanel | decode 결과 차단·clearTimeout |
-| Scene·Camera·Renderer·Grid·Geometry·Material·rAF·리스너 | useThreeViewer | 런타임 effect cleanup |
+| Scene·Camera·Renderer·Grid·Geometry·Material·rAF·리스너 | `createViewerRuntime`과 하위 모듈 | `useThreeViewer`의 effect cleanup에서 `runtime.dispose()` 호출 |
 
-Three.js 초기화 effect의 실제 의존성은 `[canvasRef, lidarPositionCapacity, scenario, setSelectedObjectId]`다. 재생 시간·FPS state 갱신만으로 런타임을 다시 만들지 않는다. manifest 연결 등으로 용량이 바뀌거나 선택 모드의 key가 바뀌어 세션을 교체하면 기존 런타임을 정리하고 새로 생성한다. 따라서 “앱 전체에서 한 번 생성”보다 “같은 용량의 런타임 동안 재사용”이 정확하다.
+`useThreeViewer`는 `canvasRef`, `scenario`, `lidarPositionCapacity`, `setSelectedObjectId`를 `config`로 묶는다. 재생 시간이나 FPS만 바뀌면 기존 장면을 유지한다. manifest 연결 등으로 용량이 바뀌면 새 장면을 만든다. 이때 센서별 effect도 `config`를 의존하므로 같은 프레임을 가리키더라도 새 버퍼에 데이터를 채운다. 모드 전환 시에는 세션 key가 바뀌어 Hook 전체가 새로 시작한다.
 
-cleanup은 rAF와 resize·Canvas click listener를 먼저 중지하고 ref를 비운 뒤, 생성한 Geometry·Material·Grid·Renderer를 정리한다. 차량과 보행자가 공유하는 BoxGeometry는 한 번만 dispose한다.
+`runtime.dispose()`는 렌더 루프와 이벤트를 먼저 중지한다. 각 모듈이 생성한 리소스를 해제한 뒤 Hook이 런타임 ref를 비운다. 차량과 보행자가 공유하는 BoxGeometry는 `boxes.dispose()`에서 한 번만 해제한다.
 
 ```ts
-window.cancelAnimationFrame(animationFrameId);
+stopRendering();
 window.removeEventListener("resize", handleResize);
 canvas.removeEventListener("click", handleCanvasClick);
-// ref 해제, 소유한 Geometry·Material 각각 dispose, grid.dispose()
+boxes.dispose();
+sensors.dispose();
+grid.dispose();
 scene.clear();
 renderer.dispose();
 ```
